@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  # TorchServe - Model Serving Backend
+  torchserve:
+    image: pytorch/torchserve:latest-cpu
+    container_name: torchserve
+    ports:
+      - '8080:8080' # Health/Ping
+      - '8081:8081' # Management API
+      - '8082:8082' # Metrics API
+      - '8085:8085' # Inference API
+    volumes:
+      - ./serving/torchserve/model-store:/home/model-server/model-store
+      - ./serving/torchserve/config:/home/model-server/config
+    environment:
+      - TS_CONFIG_FILE=/home/model-server/config/config.properties
+    command: >
+      torchserve
+      --start
+      --model-store /home/model-server/model-store
+      --ts-config /home/model-server/config/config.properties
+      --foreground
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:8080/ping']
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+    networks:
+      - serving-network
+    restart: unless-stopped
+
+  # API Gateway - FastAPI Frontend
+  gateway:
+    build:
+      context: ./serving/gateway
+      dockerfile: Dockerfile
+    container_name: api-gateway
+    ports:
+      - '8000:8000'
+    environment:
+      - TORCHSERVE_HOST=torchserve
+      - TORCHSERVE_PORT=8085
+      - MODEL_NAME=yolo
+      - GATEWAY_PORT=8000
+    depends_on:
+      torchserve:
+        condition: service_healthy
+    healthcheck:
+      test: ['CMD', 'curl', '-f', 'http://localhost:8000/health']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - serving-network
+    restart: unless-stopped
+
+networks:
+  serving-network:
+    driver: bridge
+# Note: This configuration uses CPU-based TorchServe image
+# For GPU support, change to: pytorch/torchserve:latest-gpu
+# and add GPU configuration (requires nvidia-docker)
